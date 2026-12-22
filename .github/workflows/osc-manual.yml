@@ -397,6 +397,7 @@ jobs:
         node --check app/static/app.js
         node --check app/static/app_smart_formatters.js
         node --check app/static/app_storage_view_tiles.js
+        node --check app/static/app_history_view_helpers.js
         node --check app/static/sas_fabric_view.js
         node --check app/static/sas_fabric_topology_layout.js
         node --check app/static/sas_fabric_topology_ui.js
@@ -514,6 +515,9 @@ jobs:
         check_version libzstd1 '1.5.7+dfsg-1+deb13u1'
         for package in libc6 libc-bin; do
           check_version "$package" '2.41-12+deb13u6'
+        done
+        for package in login.defs passwd; do
+          check_version "$package" '1:4.17.5-0+deb13u1'
         done
         SH
         docker exec -i "$container_id" python - <<'PY'
@@ -1277,13 +1281,24 @@ jobs:
         # each runner's unmutated run fails when its tests read a tracked
         # file this pattern misses (tests/mutation/read_trace/).
         pattern='^(app/.*|history_service/.*|qa/ui-crawl/.*|qa/ui-states\.json|scripts/(build_current_source_browser_fixture|build_ui_crawl_fixture|preview_system_sas_fabric)\.py|tests/js/helpers/.*|tests/js/fabric_topology[^/]*\.test\.js|tests/js/fabric_linux_sas_transport\.test\.js|tests/js/fabric_aggregate_provenance\.test\.js|tests/fixtures/.*|tests/mutation/.*|tests/(__init__|inventory_fixtures|topology_generality_fixtures|test_inventory|test_core_fabric_direct_paths|test_sas_fabric|test_core_fabric_legacy_controller|test_linux_sas_transport|test_fabric_topology_fixture|test_core_adapter_summary_admission|test_topology_mutation_runners|test_history_bulk_bounds|test_snapshot_export|wait_bounds)\.py|package(-lock)?\.json|requirements[^/]*\.(txt|lock)|\.github/workflows/ci\.yml)$'
+        # On pull requests, narrow to mutated files, listed topology tests,
+        # their fixtures and helpers (qa/ui-states.json, qa/ui-crawl/**,
+        # fixture/preview scripts, and imported Python test helpers except
+        # tests/test_inventory.py), the mutation harness, locks, and this
+        # workflow (#1191). Other app/history_service imports and
+        # tests/test_inventory.py wait for pushes to main (`pattern` above).
+        pr_pattern='^(app/services/sas_fabric[^/]*\.py|app/static/sas_fabric[^/]*\.js|app/static/sas_fabric_topology\.css|app/templates/sas_fabric\.html|qa/ui-crawl/.*|qa/ui-states\.json|scripts/(build_current_source_browser_fixture|build_ui_crawl_fixture|preview_system_sas_fabric)\.py|tests/js/helpers/(fabric_topology[^/]*|topology_node_names)\.js|tests/js/fabric_topology[^/]*\.test\.js|tests/js/fabric_linux_sas_transport\.test\.js|tests/js/fabric_aggregate_provenance\.test\.js|tests/fixtures/sas_fabric/.*|tests/mutation/.*|tests/(inventory_fixtures|topology_generality_fixtures|test_core_fabric_direct_paths|test_sas_fabric|test_core_fabric_legacy_controller|test_linux_sas_transport|test_fabric_topology_fixture|test_core_adapter_summary_admission|test_topology_mutation_runners|test_history_bulk_bounds|test_snapshot_export|wait_bounds)\.py|package(-lock)?\.json|requirements[^/]*\.(txt|lock)|\.github/workflows/ci\.yml)$'
+        active_pattern="${pattern}"
+        if [ "${EVENT_NAME}" = "pull_request" ]; then
+          active_pattern="${pr_pattern}"
+        fi
         # The changed names go to a file first: a pipe into an early-exiting
         # grep can kill git with SIGPIPE and, under pipefail, skip the run.
         changed="${RUNNER_TEMP:-/tmp}/topology-changed-files.txt"
         # --no-renames: a renamed file is its old path and its new one, so
         # moving a covered file away still runs the job.
         git diff --name-only --no-renames "${range}" > "${changed}"
-        if grep -Eq "${pattern}" "${changed}"; then
+        if grep -Eq "${active_pattern}" "${changed}"; then
           echo "run=true" >> "$GITHUB_OUTPUT"
           echo "Topology code or tests changed in ${range}: running the mutants."
         else
