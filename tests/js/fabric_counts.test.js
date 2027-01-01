@@ -49,7 +49,7 @@ function page(fabric, slots = []) {
   const end = VIEW.indexOf("  elements.modeButtons.forEach((button) => {", VIEW.indexOf("  function render()"));
   H.loadViewCopy(sandbox);
   vm.runInContext(`${VIEW.slice(0, end)}
-    window.pageTest = { state, expanderPhyErrorText, renderDiskPathMode, renderFocusStrip, bestDiagnosticNode };
+    window.pageTest = { state, expanderPhyErrorText, renderDiskPathMode, renderFocusStrip, bestDiagnosticNode, defaultDiskTraceId };
   })();`, sandbox);
   const api = sandbox.window.pageTest;
   return { ...api, strip: () => { api.renderFocusStrip(fabric); return element("fabric-focus-strip").innerHTML; } };
@@ -130,6 +130,18 @@ test("a PHY without errors that one controller read in part says so in either or
   }
 });
 
+test("the error log of a chip whose PHYs were all read in part says so", () => {
+  const item = fixture("wide-x4-sata");
+  const { expanderId } = model(item).bays.flatMap((bay) => bay.ports).find((port) => port.phy);
+  const { raw } = item.fabric.nodes.find((entry) => entry.id === expanderId);
+  const log = () => rowOf(model(item), { kind: "node", id: expanderId }, "Error log")[2];
+  assert.match(log(), /^read at a time not reported · Linux sas_phy/);
+  for (const row of raw.phys) unread(row, COUNTERS[3]);
+  assert.match(log(), /^read in part, at a time not reported · Linux sas_phy/);
+  for (const row of raw.phys) unread(row, ...COUNTERS);
+  assert.equal(log(), "not read");
+});
+
 // --- #2012, #2068, #2040: Disk Path ------------------------------------------------
 
 const diagnostics = (devices, targets, counts = {}) => ({
@@ -182,6 +194,25 @@ test("a disk without errors says so, and its controller's errors stay in a neutr
   assert.match(faulty.evidence, /impact-error"[^>]*>\s*<summary[^>]*>\s*<span[^>]*>Fault Evidence</);
   assert.match(faulty.evidence, /Path leg: mpr0 active da1</);
   assert.doesNotMatch(faulty.evidence, /Controller events|da2/);
+});
+
+test("a disk with only normal lines has no fault box and is not picked before a disk with an error", () => {
+  const normal = { ...diagnostics(["da0"], ["1"]), event_count: 2, error_count: 0, warning_count: 0, sense_count: 0, operator_summary: "Kernel reported 2 MPR/CAM events on da0" };
+  const controller = diagnostics(["da0", "da1", "da2"], ["1", "2", "10"]);
+  const ui = shelf({ first: normal, controller });
+  const { evidence } = diskPath(ui, 0);
+  assert.doesNotMatch(evidence, /Fault Evidence|impact-error/);
+  assert.match(evidence, /Kernel events for this disk on mpr0 active da0: Kernel reported 2 MPR\/CAM events on da0\./);
+  // Nothing wrong on the controller either: no box at all.
+  assert.equal(diskPath(shelf({ first: normal, controller: normal }), 0).evidence, "");
+  const picked = (own) => own.defaultDiskTraceId(own.state.fabric);
+  assert.equal(picked(ui), "bay:1", "the first disk with an error");
+  const warning = { ...normal, warning_count: 1 };
+  assert.equal(picked(shelf({ first: warning, controller })), "bay:1", "a warning comes after an error");
+  assert.match(diskPath(shelf({ first: warning, controller }), 0).evidence, /Fault Evidence/);
+  // A line under another name gives a target and no disk name.
+  const unnamed = diagnostics([], ["2", "10"]);
+  assert.equal(picked(shelf({ controller: unnamed })), "bay:1");
 });
 
 test("a disk whose port row is missing says not read, never none", () => {

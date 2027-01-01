@@ -142,11 +142,11 @@ settings.
 
 ## Kernel errors on TrueNAS CORE
 
-When the CORE kernel log holds events for the selected disk, the Disk Path view
-shows a collapsed panel labelled `Fault Evidence` with a one-line summary. When
-only other disks on the same controller have events, the view says that this disk
-has none and shows a neutral `Controller events` box that names the controller
-and the affected disks. Open a panel to see:
+When the CORE kernel log holds an error or a warning for the selected disk, the
+Disk Path view shows a collapsed panel labelled `Fault Evidence` with a one-line
+summary. When only other disks on the same controller have one, the view says what
+the log holds for this disk and shows a neutral `Controller events` box that names
+the controller and the affected disks. Open a panel to see:
 
 - the affected devices, targets and the most likely layer,
 - the most recent events, and
@@ -157,6 +157,8 @@ Only messages known to be normal are context: what the controller driver prints
 when it starts, finds a disk or shuts down, a command that is done, and a changed
 disk setting. A failed command, a controller fault and a disk that is gone are
 errors. Everything else, also a message the app does not know, is a warning.
+The kernel can write a disk's line under another name (`pass3`, `probe0` or
+`noperiph`); such a line counts for the disk at the target that it names.
 Target numbers are the controller's own, not bay numbers.
 
 Only the newest events are collected, so the table says how many events the

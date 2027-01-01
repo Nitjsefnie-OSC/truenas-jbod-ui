@@ -7,12 +7,19 @@ releases 11.3 to 14.1) with made-up values.
 from __future__ import annotations
 
 import json
+import re
 import unittest
 
 from app.config import SystemConfig, TrueNASConfig
 from app.models.domain import InventorySnapshot, SasFabricSnapshot, SlotState, SlotView
-from app.services.sas_fabric import build_sas_fabric_snapshot
+from app.services.inventory import InventoryService
+from app.services.sas_fabric import (
+    CORE_MPR_DMESG_EVENTS_COMMAND,
+    EARLIER_CORE_MPR_DMESG_EVENTS_COMMAND,
+    build_sas_fabric_snapshot,
+)
 from app.services.sas_fabric_parsers import parse_mpr_dmesg_events
+from app.services.ssh_probe import SSHCommandResult
 
 NORMAL = (
     "<Avago Technologies (LSI) SAS3008> port 0xe000-0xe0ff mem 0xfb240000-0xfb24ffff irq 26 at device 0.0 on pci1",
@@ -65,6 +72,11 @@ DISK_NORMAL = (
     "CAM status: CCB request completed without error",
     "SCSI status: OK",
     "SCSI sense: NO SENSE asc:0,0 (No additional sense information)",
+    "SCSI sense: NO SENSE asc:0,16 (Operation in progress)",
+    "SCSI sense: NO SENSE asc:0,1c (Verify operation in progress)",
+    "SCSI sense: NO SENSE asc:0,1d (ATA pass through information available)",
+    "SCSI sense: NO SENSE asc:0,1f (Logical unit transitioning to another power condition)",
+    "SCSI sense: NO SENSE asc:0,20 (Extended copy information available)",
     "SCSI sense: UNIT ATTENTION asc:2a,1 (Mode parameters changed)",
     "READ(10). CDB: 28 00 00 00 10 00 00 00 08 00 ",
     "Info: 0x1000",
@@ -99,6 +111,9 @@ DISK_WARNINGS = (
     "SCSI sense: UNIT ATTENTION asc:29,1 (Power on occurred)",
     "SCSI sense: No sense data present",
     "SCSI sense: NO SENSE asc:zz,0 (No additional sense information)",
+    "SCSI sense: NO SENSE asc:38,7 (Thin provisioning soft threshold reached)",
+    "SCSI sense: NO SENSE asc:0,17 (Cleaning requested)",
+    "SCSI sense: NO SENSE asc:7f,7e (Unknown text)",
     "Attempting to start unit",
     "a text no list knows",
 )
@@ -145,6 +160,43 @@ class ControllerMessageTests(unittest.TestCase):
         self.assertEqual(unknown["operator_summary"], "Kernel reported 3 MPR/CAM events: 1 warning")
         self.assertEqual(faulty["operator_summary"], "Kernel reported 3 MPR/CAM events: 1 error")
 
+    def test_the_summary_line_names_a_disks_warnings_when_it_has_no_error(self) -> None:
+        warning = "(da3:mpr0:0:11:0): SCSI sense: UNIT ATTENTION asc:29,1 (Power on occurred)"
+        error = "(da3:mpr0:0:11:0): CAM status: CCB request aborted by the host"
+        for lines, end in (
+            ([warning], ": 0 errors, 0 retries, 1 warning"),
+            ([warning, warning], ": 0 errors, 0 retries, 2 warnings"),
+            ([warning, error], ": 1 errors, 0 retries"),
+        ):
+            with self.subTest(lines=len(lines), end=end):
+                summary = parse_mpr_dmesg_events("\n".join(lines))["by_device"]["da3"]["operator_summary"]
+                self.assertTrue(summary.endswith(end), summary)
+
+    def test_a_line_under_another_name_belongs_to_the_disk_at_that_target(self) -> None:
+        message = "CAM status: Command timeout"
+        for stamp in ("", "[12.5] ", "Jan  1 00:00:00 nas kernel: ", "Jan  1 00:00:00 nas "):
+            for name in ("pass3", "probe0", "noperiph"):
+                with self.subTest(stamp=stamp, name=name):
+                    parsed = parse_mpr_dmesg_events(f"{stamp}({name}:mpr0:0:11:0): {message}")
+                    self.assertEqual(list(parsed["by_controller_target"]), ["mpr0:11"])
+                    disk = parsed["by_controller_target"]["mpr0:11"]
+                    self.assertEqual((disk["error_count"], disk["targets"]), (1, ["11"]))
+                    self.assertEqual(parsed["by_controller"]["mpr0"]["error_count"], 1)
+                    # It is no disk's own name, so no disk is named by it.
+                    self.assertEqual((disk["devices"], parsed["by_device"]), ([], {}))
+        # The driver prints this number where a command has no target.
+        parsed = parse_mpr_dmesg_events(f"(noperiph:mpr0:0:4294967295:0): {message}")
+        self.assertEqual(parsed["event_count"], 1)
+        self.assertEqual(parsed["by_controller_target"], {})
+        self.assertEqual(parsed["by_controller"]["mpr0"]["targets"], [])
+
+    def test_the_log_is_filtered_by_the_names_that_are_read(self) -> None:
+        pattern = re.compile(CORE_MPR_DMESG_EVENTS_COMMAND.split("egrep '", 1)[1].split("'", 1)[0])
+        self.assertEqual(CORE_MPR_DMESG_EVENTS_COMMAND.count(pattern.pattern), 2)
+        for name in ("da3", "pass3", "probe0", "noperiph"):
+            self.assertTrue(pattern.search(f"Jan  1 00:00:00 nas kernel: ({name}:mpr0:0:11:0): text"), name)
+        self.assertFalse(pattern.search("Jan  1 00:00:00 nas kernel: (ada3:ahcich0:0:0:0): text"))
+
     def test_a_sense_event_has_its_decoded_severity_everywhere(self) -> None:
         cases = {
             "UNIT ATTENTION asc:29,7 (I_T nexus loss occurred)": "error",
@@ -156,6 +208,19 @@ class ControllerMessageTests(unittest.TestCase):
         for sense, severity in cases.items():
             with self.subTest(sense=sense):
                 self.assert_counts_as(f"(da3:mpr0:0:11:0): SCSI sense: {sense}", severity)
+
+    def test_a_saved_list_with_the_earlier_log_command_reads_the_new_one_once(self) -> None:
+        service = object.__new__(InventoryService)
+        service.system = SystemConfig(id="core", truenas=TrueNASConfig(platform="core"))
+        # The adapters are answered, so no read of theirs comes first.
+        answered = ["sudo -n /usr/sbin/mprutil show adapters", EARLIER_CORE_MPR_DMESG_EVENTS_COMMAND]
+        for _ in range(2):
+            results = [SSHCommandResult(command=command, ok=True, stdout="") for command in answered]
+            answered += service._ssh_inventory_enrichment_probe_commands(results)
+        self.assertEqual(answered.count(CORE_MPR_DMESG_EVENTS_COMMAND), 1)
+        # A command that someone wrote for this system stays the only one.
+        own = EARLIER_CORE_MPR_DMESG_EVENTS_COMMAND.replace("4000", "9000")
+        self.assertEqual(service._core_mpr_dmesg_probe_commands([SSHCommandResult(command=own, ok=True, stdout="")]), [])
 
 
 class BmcControllerNumberTests(unittest.TestCase):

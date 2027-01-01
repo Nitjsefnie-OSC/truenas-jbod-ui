@@ -1125,9 +1125,15 @@
     const tracesById = traceMap(fabric);
     const diagnosticNode = bestDiagnosticNode(fabric);
     const diagnosticDevices = devicesFromDiagnostics(kernelDiagnostics(diagnosticNode));
-    const deviceTrace = traces.find((trace) => trace.kind === "bay" && traceTouchesDevice(trace, diagnosticDevices));
-    if (deviceTrace) {
-      return deviceTrace.id;
+    // A disk's own error comes before its own warning, and that before a disk
+    // the controller's events only name.
+    const weight = (trace) => 2 * Math.max(0, ...list(trace.metrics?.mpr_devices).map(({ diagnostics }) => (
+      Number(diagnostics?.error_count || 0) ? 2 : diagnosticScore(diagnostics) ? 1 : 0
+    ))) + (traceTouchesDevice(trace, diagnosticDevices) ? 1 : 0);
+    const weighed = traces.filter((trace) => trace.kind === "bay").map((trace) => ({ trace, weight: weight(trace) }));
+    const worst = Math.max(0, ...weighed.map((entry) => entry.weight));
+    if (worst) {
+      return weighed.find((entry) => entry.weight === worst).trace.id;
     }
     const degradedTrace = traceById(defaultTraceId(fabric), fabric);
     for (const slotNumber of sortedSlots(degradedTrace?.slots)) {
@@ -2887,7 +2893,7 @@
       mprDevice?.member_device_name || seed.device_name,
     ].filter(Boolean).join(" ");
     const panelIdentity = seed.expanderNode?.id || "";
-    if (Number(mprDevice?.diagnostics?.event_count || 0)) {
+    if (diagnosticScore(mprDevice?.diagnostics)) {
       return renderDiagnosticEvidencePanel(mprDevice.diagnostics, scopeLabel, panelIdentity);
     }
     if (!diagnosticScore(controllerDiagnostics)) return "";

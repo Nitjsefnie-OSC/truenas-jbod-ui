@@ -150,7 +150,7 @@ sudo -n /usr/sbin/mprutil show iocfacts
 /usr/sbin/pciconf -lv
 sysctl -a 2>/dev/null | egrep '^dev\.mpr\.[0-9]+\.%(location|parent):' || true
 sudo -n /usr/local/sbin/dmidecode -t slot
-messages=$({ tail -n 4000 /var/log/messages 2>/dev/null || sudo -n /usr/bin/tail -n 4000 /var/log/messages 2>/dev/null || true; } | egrep '(mpr[0-9]+:|\(da[0-9]+:mpr[0-9]+:)' || true); if [ -n "$messages" ]; then printf '%s\n' "$messages" | tail -n 400; else dmesg -a | egrep '(mpr[0-9]+:|\(da[0-9]+:mpr[0-9]+:)' | tail -n 400; fi
+messages=$({ tail -n 4000 /var/log/messages 2>/dev/null || sudo -n /usr/bin/tail -n 4000 /var/log/messages 2>/dev/null || true; } | egrep '(mpr[0-9]+:|\((da[0-9]+|pass[0-9]+|probe[0-9]+|noperiph):mpr[0-9]+:)' || true); if [ -n "$messages" ]; then printf '%s\n' "$messages" | tail -n 400; else dmesg -a | egrep '(mpr[0-9]+:|\((da[0-9]+|pass[0-9]+|probe[0-9]+|noperiph):mpr[0-9]+:)' | tail -n 400; fi
 ```
 
 The `pciconf` and `sysctl` lines are normal read-only user commands.

@@ -1466,7 +1466,7 @@ function expanderRows(model, entry) {
           unreadPhys ? `${context.plural(unreadPhys, "PHY")} ${context.NOT_READ}` : ""].filter(Boolean).join("; ") || context.NOT_READ,
         warn: context.worse(...bad.map((reading) => reading.tier)),
       },
-      { label: "Error log", value: log && log.state === "available" ? `read ${log.readAt ? (model.formatTimestamp?.(log.readAt) ?? log.readAt) : "at a time not reported"}${log.source ? ` · ${log.source}` : ""}` : `${context.NOT_READ}${log?.reason ? ` (${log.reason})` : ""}` },
+      { label: "Error log", value: log && ["available", "partial"].includes(log.state) ? `read ${log.state === "partial" ? "in part, " : ""}${log.readAt ? (model.formatTimestamp?.(log.readAt) ?? log.readAt) : "at a time not reported"}${log.source ? ` · ${log.source}` : ""}` : `${context.NOT_READ}${log?.reason ? ` (${log.reason})` : ""}` },
       ...(others.length ? [{ label: "Also read via", value: others.join("; "), warn: others.some((line) => /differ/.test(line)) }] : []),
     ];
   }

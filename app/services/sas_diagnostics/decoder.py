@@ -525,7 +525,11 @@ def _mpr_operator_summary(summary: dict[str, Any], primary_fault: dict[str, Any]
         if len(targets) > 4:
             scope += f" +{len(targets) - 4}"
     if primary_fault:
-        return f"{primary_fault['label']}{scope}: {summary['error_count']} errors, {summary['retry_count']} retries"
+        counts = f"{summary['error_count']} errors, {summary['retry_count']} retries"
+        warnings = 0 if summary["error_count"] else summary["warning_count"]
+        if warnings:
+            counts += f", {warnings} warning{'' if warnings == 1 else 's'}"
+        return f"{primary_fault['label']}{scope}: {counts}"
     # Without an error the warnings are what there is to look at.
     kind = "error" if summary["error_count"] else "warning"
     count = summary[f"{kind}_count"]

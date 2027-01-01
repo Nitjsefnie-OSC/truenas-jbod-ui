@@ -132,9 +132,14 @@ CORE_MPR_DMESG_EVENTS_COMMAND = (
     "messages=$({ "
     f"{CORE_MESSAGES_TAIL_COMMAND} 2>/dev/null || "
     f"{CORE_MESSAGES_TAIL_SUDO_COMMAND} 2>/dev/null || true; "
-    "} | egrep '(mpr[0-9]+:|\\(da[0-9]+:mpr[0-9]+:)' || true); "
+    "} | egrep '(mpr[0-9]+:|\\((da[0-9]+|pass[0-9]+|probe[0-9]+|noperiph):mpr[0-9]+:)' || true); "
     "if [ -n \"$messages\" ]; then printf '%s\\n' \"$messages\" | tail -n 400; "
-    "else dmesg -a | egrep '(mpr[0-9]+:|\\(da[0-9]+:mpr[0-9]+:)' | tail -n 400; fi"
+    "else dmesg -a | egrep '(mpr[0-9]+:|\\((da[0-9]+|pass[0-9]+|probe[0-9]+|noperiph):mpr[0-9]+:)' | tail -n 400; fi"
+)
+# The same command as saved command lists hold it from before it read a disk's
+# lines under its other names.
+EARLIER_CORE_MPR_DMESG_EVENTS_COMMAND = CORE_MPR_DMESG_EVENTS_COMMAND.replace(
+    "(da[0-9]+|pass[0-9]+|probe[0-9]+|noperiph)", "da[0-9]+"
 )
 CORE_PCICONF_LV_COMMAND = "/usr/sbin/pciconf -lv"
 CORE_PCICONF_LV_OPTIONAL_COMMAND = f"{CORE_PCICONF_LV_COMMAND} 2>/dev/null || true"

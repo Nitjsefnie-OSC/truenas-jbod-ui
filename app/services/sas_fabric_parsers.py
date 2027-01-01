@@ -648,12 +648,17 @@ def parse_mpr_sysctl_locations(text: str) -> dict[str, dict[str, str]]:
 
 
 _HEX_DIGITS = "0123456789abcdefABCDEF"
+# What the mpr(4) driver prints as the target of a command that has none.
+_MPR_NO_TARGET = str(0xFFFFFFFF)
+# The names beside da<N> that the kernel prints for a disk: its passthrough
+# device, the probe that finds it, and a command that no device sent.
+_OTHER_DISK_NAMES = r"pass\d+|probe\d+|noperiph"
 
 
 def parse_mpr_dmesg_events(text: str) -> dict[str, Any]:
     controller_pattern = re.compile(r"^(?P<controller>mpr\d+):\s+(?P<body>.+)$")
     disk_pattern = re.compile(
-        r"^\((?P<device>da\d+):(?P<controller>mpr\d+):(?P<bus>\d+):"
+        rf"^\((?:(?P<device>da\d+)|{_OTHER_DISK_NAMES}):(?P<controller>mpr\d+):(?P<bus>\d+):"
         r"(?P<target>\d+):(?P<lun>\d+)\):\s+(?P<message>.+)$"
     )
     summaries = {
@@ -672,6 +677,8 @@ def parse_mpr_dmesg_events(text: str) -> dict[str, Any]:
         if disk_match:
             message = disk_match.group("message").strip()
             target = _bounded_numeric_token(disk_match.group("target"))
+            if target == _MPR_NO_TARGET:
+                target = None
             event = {
                 "source": "cam",
                 "controller": disk_match.group("controller"),
@@ -806,7 +813,7 @@ def _strip_syslog_kernel_prefix(line: str) -> str:
     if kernel_match:
         return kernel_match.group("rest").strip()
     host_prefixed_match = re.match(
-        r"^\S+\s+(?P<rest>(?:mpr\d+:|\(da\d+:mpr\d+:).+)$",
+        rf"^\S+\s+(?P<rest>(?:mpr\d+:|\((?:da\d+|{_OTHER_DISK_NAMES}):mpr\d+:).+)$",
         line,
     )
     return host_prefixed_match.group("rest").strip() if host_prefixed_match else line
@@ -847,12 +854,13 @@ _DISK_FAULT_WORDS = (
     "device not present", "device not there", "nexus lost", "invalidating pack", "periph destroyed",
 )
 # The disk lines of FreeBSD's cam(4) that report nothing wrong: a command that
-# is done, sense data without a sense key, and the values printed beside a
-# status or sense line, which is rated itself. "Unconditionally Re-queue Request"
-# is not here: the kernel prints it only when it did not requeue the command.
+# is done, sense data without a sense key whose code only says what the disk is
+# doing (ASC 00h in T10's asc-num list), and the values printed beside a status
+# or sense line, which is rated itself. "Unconditionally Re-queue Request" is
+# not here: the kernel prints it only when it did not requeue the command.
 _DISK_NORMAL_MESSAGE = re.compile(
     r"SCSI status: (?:OK|Good|Condition Met|Intermediate(?:-Condition Met)?)"
-    r"|SCSI sense: NO SENSE asc:[0-9a-f]{1,2},[0-9a-f]{1,2} \(.*\)"
+    r"|SCSI sense: NO SENSE asc:0{1,2},(?:0{1,2}|16|1c|1d|1f|20) \(.*\)"
     r"|[^:]+\. CDB: [0-9a-f]{2}(?: [0-9a-f]{2})*"
     r"|(?:Info|Command Specific Info): (?:0|0x[0-9a-f]+)"
     r"|(?:Field Replaceable Unit|Actual Retry Count): \d+"

@@ -1514,12 +1514,13 @@ function adoptLinuxTransport(payload, options = {}) {
       }
       const address = sasAddressOf(item.raw.sas_address);
       const measured = rows.filter((row) => row.counter_state === "measured");
+      const readInPart = rows.some((row) => Object.values(phyFacts(row).counters).some((value) => value !== null));
       expanders.push({
         id, sas_address: address, dev_handle: "", num_phys: rows.length, linked_phys: live, phys: rows,
         product: [text(item.raw.vendor), text(item.raw.product), text(item.raw.revision) ? `rev ${item.raw.revision}` : ""].filter(Boolean).join(" "),
         reported_level: text(item.raw.reported_level),
         phy_error_counters: {
-          state: measured.length ? "available" : "not_read", source: "Linux sas_phy sysfs counters", read_at: null, measured_phys: measured.length, unknown_phys: rows.length - measured.length,
+          state: measured.length ? "available" : readInPart ? "partial" : "not_read", source: "Linux sas_phy sysfs counters", read_at: null, measured_phys: measured.length, unknown_phys: rows.length - measured.length,
           phys_with_errors: measured.filter((row) => PHY_COUNTERS.some(([key]) => row[key] > 0)).length,
         },
       });
